@@ -1,17 +1,16 @@
-module.exports = function(passport, dbFunctions, config) {
-  var express = require('express');
-  var router = express.Router();
+import { Router } from 'express';
 
-  /* GET home page. */
-  router.get('/', function(req, res, next) {
-    res.locals.viewsettings.title = "Login";
-    res.render('login', res.locals.viewsettings);
+export default function loginRouter({ passport }) {
+  const router = Router();
+
+  router.get('/', (req, res) => {
+    res.render('login', { title: 'Login', errors: req.flash('error') });
   });
 
   router.post('/', passport.authenticate('local-login', {
     successRedirect: '/',
     failureRedirect: '/login',
-    failureFlash: true
+    failureFlash: true,
   }));
 
   return router;

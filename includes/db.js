@@ -1,88 +1,45 @@
-var fs = require('fs');
-var bcrypt = require('bcrypt-nodejs');
+import { readFileSync } from 'node:fs';
+import bcrypt from 'bcrypt';
+import Database from 'better-sqlite3';
 
-module.exports = function(db) {
-  var out = {
-    getUserFromId: function(userId, done) {
-      db.get('SELECT userId, userName FROM users WHERE userId = ?', userId, function(err, row) {
-        if(!row) {
-          // userid does not exist
-          return done(null, false);
-        }
-        return done(null, row);
-      });
+const BCRYPT_ROUNDS = 12;
+
+export function openUserDb(file) {
+  const db = new Database(file);
+  db.exec(readFileSync(new URL('../sql/users.sql', import.meta.url), 'utf8'));
+
+  const selectById = db.prepare('SELECT userId, userName FROM users WHERE userId = ?');
+  const selectByName = db.prepare('SELECT userId, userName, userPassword FROM users WHERE userName = ?');
+  const insert = db.prepare(`
+    INSERT INTO users(userName, userPassword)
+    SELECT @username, @hash
+    WHERE NOT EXISTS (SELECT 1 FROM users WHERE userName = @username)
+  `);
+
+  return {
+    getById(userId) {
+      return selectById.get(userId);
     },
 
-    loginUser: function(req, username, password, done) {
-      db.get('SELECT userName, userPassword, userId FROM users WHERE userName = ?', username, function(err, row) {
-          if(err) {
-            console.error(err);
-            return done(null, false, {message:"Database error"});
-          }
-
-          if(row == null) {
-            return done(null, false, {message:"User account doesn't exist."});
-          }
-
-          bcrypt.compare(password, row.userPassword, function(err, res) {
-            if(res) { // match
-              return done(null, {username: username, userId: row.userId});
-            } else {
-              return done(null, false, {message:"Invalid password"});
-            }
-          });
-
-      });
-      return false;
+    /** Resolves to the user, or null if the username or password is wrong. */
+    async login(username, password) {
+      if (typeof username !== 'string' || typeof password !== 'string') {
+        return null;
+      }
+      const row = selectByName.get(username);
+      if (!row || !(await bcrypt.compare(password, row.userPassword))) {
+        return null;
+      }
+      return { userId: row.userId, userName: row.userName };
     },
 
-    createUser: function(req, username, password, callback) {
-      db.get('SELECT userName FROM users WHERE userName = ?', username, function(err, row) {
-        if(!row) {
-          bcrypt.genSalt(12, function(err, hash) {
-            if(err) {
-              console.error(err);
-              callback(false,'System error 1' );
-              return false;
-            }
-            bcrypt.hash(password, hash, null, function(err, res) {
-              if(err) {
-                console.error(err);
-                callback(false, 'System error 2');
-                return false;
-              }
-              db.run('INSERT INTO users(userName, userPassword) VALUES(?,?)',
-                [username, res], // the hash
-                function(err) {;
-                  if(err) {
-                    console.error(err);
-                    callback(false, 'System error 3');
-                    return false;
-                  }
-                  callback(true, 'I set the message in the template');
-                  return true;
-                }
-              );
-            });
-          } );
-        } else {
-          callback(false, 'User account already exists');
-          return false;
-        }
-      });
+    /** Resolves to false if the username is already taken. */
+    async create(username, password) {
+      if (selectByName.get(username)) {
+        return false;
+      }
+      const hash = await bcrypt.hash(password, BCRYPT_ROUNDS);
+      return insert.run({ username, hash }).changes === 1;
     },
-
-    createDB: function() {
-      var query = fs.readFileSync('./sql/users.sql', {encoding: "UTF-8"}, function(err) {
-        if(err) {
-          console.log('Unable to read sql file.');
-          console.error(err);
-          return false;
-        }
-      });
-      db.run(query);
-    }
   };
-
-  return out;
 }

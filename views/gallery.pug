@@ -1,0 +1,18 @@
+extends layout
+
+block content
+  each message in errors
+    div(class='uk-alert-danger')= message
+
+  div(class="uk-tile")
+    div(uk-grid, id="gallery" )
+        each file in files
+          - const url = `/i/${encodeURIComponent(file)}`
+          div
+            a(href=url)
+              img(src=url, width=100, loading="lazy", alt=file)
+            div(uk-drop)
+              button(class="uk-button uk-button-danger uk-button-small", style="width:100px", type="button", data-delete-file=file) delete
+
+
+    script(src='/js/delete.js')

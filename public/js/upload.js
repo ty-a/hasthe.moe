@@ -1,77 +1,53 @@
-/* More or less shamelessly copied from
-https://getuikit.com/docs/upload with slight differences
-*/
-var bar = document.getElementById('js-progressbar');
+/* Based on https://getuikit.com/docs/upload */
+const bar = document.getElementById('js-progressbar');
+const statusBox = document.getElementById('status');
+const imageLink = document.getElementById('image-link');
+const errorText = document.getElementById('error-p');
+
+function showProgress(event) {
+  bar.hidden = false;
+  bar.max = event.total;
+  bar.value = event.loaded;
+}
+
+function showLink(link) {
+  statusBox.className = 'uk-alert-success';
+  imageLink.href = link;
+  imageLink.hidden = false;
+  errorText.hidden = true;
+}
+
+function showError(reason) {
+  statusBox.className = 'uk-alert-danger';
+  errorText.textContent = reason;
+  errorText.hidden = false;
+  imageLink.hidden = true;
+}
 
 UIkit.upload('.js-upload', {
+  url: '/upload',
+  name: 'file',
+  multiple: true,
+  mime: 'image/*',
 
-    url: '/upload',
-    name: 'file',
-    multiple: true,
-    mime: 'image/*',
+  loadStart: showProgress,
+  progress: showProgress,
+  loadEnd: showProgress,
 
-    beforeSend: function (environment) {
-        console.log('beforeSend');
-        console.log(arguments);
+  error() {
+    bar.hidden = true;
+    showError('Upload failed');
+  },
 
-        // The environment object can still be modified here.
-        // var {data, method, headers, xhr, responseType} = environment;
-
-    },
-    beforeAll: function () {
-        console.log('beforeAll', arguments);
-    },
-    load: function () {
-        console.log('load', arguments);
-    },
-    error: function () {
-        console.log('error', arguments);
-    },
-    complete: function () {
-        console.log('complete', arguments);
-    },
-
-    loadStart: function (e) {
-        console.log('loadStart', arguments);
-
-        bar.removeAttribute('hidden');
-        bar.max = e.total;
-        bar.value = e.loaded;
-    },
-
-    progress: function (e) {
-        console.log('progress', arguments);
-
-        bar.max = e.total;
-        bar.value = e.loaded;
-    },
-
-    loadEnd: function (e) {
-        console.log('loadEnd', arguments);
-
-        bar.max = e.total;
-        bar.value = e.loaded;
-    },
-
-    completeAll: function () {
-        console.log('completeAll', arguments);
-        console.log(arguments[0].responseText)
-        var resp = JSON.parse(arguments[0].responseText);
-
-        if(resp.status) {
-          document.getElementById('image-link').setAttribute('href', resp.link);
-          document.getElementById('status').setAttribute('class', 'uk-alert-success')
-          document.getElementById('image-link').removeAttribute('hidden');
-        } else {
-          document.getElementById('error-p').textContent = resp.reason;
-          document.getElementById('error-p').removeAttribute('hidden');
-        }
-
-        setTimeout(function () {
-            bar.setAttribute('hidden', 'hidden');
-        }, 1000);
-
-        //alert('Upload Completed');
+  completeAll(xhr) {
+    const result = JSON.parse(xhr.responseText);
+    if (result.status) {
+      showLink(result.link);
+    } else {
+      showError(result.reason);
     }
-
+    setTimeout(() => {
+      bar.hidden = true;
+    }, 1000);
+  },
 });

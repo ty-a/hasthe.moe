@@ -1,35 +1,34 @@
 extends layout
 
 block content
-  
+
   div(class='uk-width-medium uk-padding-small')
     form(method='post')
 
-      
-      if successflash
-        div(class='uk-alert-success')=successflash
 
-      if errorflash  
-        div(class='uk-alert-danger')=errorflash
-      
+      each message in successes
+        div(class='uk-alert-success')= message
+
+      each message in errors
+        div(class='uk-alert-danger')= message
+
       fieldset(class='uk-fieldset')
-        legend(class='uk-legend') Sign up 
-        
+        legend(class='uk-legend') Sign up
+
         div(class='uk-margin')
           div(class='uk-inline')
             label(for='username') Username
-            input(class='uk-input uk-form-large', required, type='text', name='username')
-          
+            input(class='uk-input uk-form-large', required, type='text', id='username', name='username')
+
           div(class='uk-margin')
             div(class='uk-inline')
               label(for='password') Password
-              input(class='uk-input uk-form-large', type='password', name='password', required)
-              
+              input(class='uk-input uk-form-large', type='password', id='password', name='password', required)
+
           div(class='uk-margin')
             div(class='uk-inline')
               label(for='password2') Confirm Password
-              input(class='uk-input uk-form-large', type='password', name='password2', required)
-              
+              input(class='uk-input uk-form-large', type='password', id='password2', name='password2', required)
+
           div(class='uk-margin')
             button(type='submit', class='uk-button uk-button-primary uk-button-large uk-width-1-1') Create Account
-          

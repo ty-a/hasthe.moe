@@ -1,98 +1,137 @@
-var createError = require('http-errors');
-var express = require('express');
-var path = require('path');
-var cookieParser = require('cookie-parser');
-var logger = require('morgan');
-var passport = require('passport');
-var sqlite3 = require('sqlite3').verbose();
-var session = require('express-session');
-var SQLiteStore = require('connect-sqlite3')(session);
-var flash = require('connect-flash');
+import path from 'node:path';
+import express from 'express';
+import session from 'express-session';
+import createError from 'http-errors';
+import helmet from 'helmet';
+import logger from 'morgan';
+import passport from 'passport';
 
-var config = require('./config/config.json');
+import configurePassport from './config/passport.js';
+import { openUserDb } from './includes/db.js';
+import flash from './includes/flash.js';
+import createSessionStore from './includes/sessionstore.js';
+import deleteRouter from './routes/delete.js';
+import galleryRouter from './routes/gallery.js';
+import indexRouter from './routes/index.js';
+import loginRouter from './routes/login.js';
+import signupRouter from './routes/signup.js';
+import uploadRouter from './routes/upload.js';
 
+const root = import.meta.dirname;
+const ONE_WEEK = 1000 * 60 * 60 * 24 * 7;
 
-var app = express();
+const GA_HOSTS = [
+  'https://*.google-analytics.com',
+  'https://*.analytics.google.com',
+  'https://*.googletagmanager.com',
+];
 
-var sessionOptions = {
-  store: new SQLiteStore({dir:'./db/', db:'sessions.db'}),
-  secret: config.cookiesecret,
-  resave: true,
-  saveUninitialized: true,
-  cookie: {
-    secure: false, // dev env is http
-    maxAge: 1000 * 60 * 60 * 24 * 7 // one week
-  }
-
-};
-
-if (app.get('env') === 'production') {
-  // we proxy through nginx
-  app.set('trust proxy', 1) // trust first proxy
-  sessionOptions.cookie.secure = true // serve secure cookies
+function securityHeaders({ gacode, production }) {
+  const gaHosts = gacode ? GA_HOSTS : [];
+  return helmet({
+    contentSecurityPolicy: {
+      directives: {
+        scriptSrc: ["'self'", ...gaHosts],
+        connectSrc: ["'self'", ...gaHosts],
+        imgSrc: ["'self'", 'data:', ...gaHosts],
+        // the dev environment is http
+        upgradeInsecureRequests: production ? [] : null,
+      },
+    },
+    // images are meant to be embedded on other sites
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    referrerPolicy: { policy: 'strict-origin-when-cross-origin' },
+    // HTTPS is handled by nginx, so HSTS belongs there too
+    strictTransportSecurity: false,
+  });
 }
 
-let db = new sqlite3.Database('./db/db.sqlite3', function(err) {
-  if(err) {
-    console.log("Unable to open database. Please check file permissions.");
-    console.error(err);
-    process.exit(1);
+// Uploaded files are untrusted. Even if one is opened directly, never let it
+// run scripts as part of this site.
+function setUploadHeaders(res) {
+  res.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'unsafe-inline'; sandbox");
+}
+
+export default function createApp({
+  config,
+  dbDir = path.join(root, 'db'),
+  imageDir = path.join(root, 'public/i'),
+}) {
+  const app = express();
+  const production = app.get('env') === 'production';
+
+  if (production) {
+    // we proxy through nginx
+    app.set('trust proxy', 1);
   }
-});
 
-var dbFunctions = require('./includes/db.js')(db);
+  const users = openUserDb(path.join(dbDir, 'db.sqlite3'));
+  const SessionStore = createSessionStore(session);
+  configurePassport(passport, users);
 
-require('./config/passport.js')(passport, dbFunctions);
+  app.set('views', path.join(root, 'views'));
+  app.set('view engine', 'pug');
 
-var indexRouter = require('./routes/index')(passport, dbFunctions, config);
-var usersRouter = require('./routes/users')(passport, dbFunctions, config);
-var uploadRouter = require('./routes/upload')(passport, dbFunctions, config);
-var loginRouter = require('./routes/login')(passport, dbFunctions, config);
-var signupRouter = require('./routes/signup')(passport, dbFunctions, config);
-var galleryRouter = require('./routes/gallery')(passport, dbFunctions, config);
-var deleteRouter = require('./routes/delete')(passport, dbFunctions, config);
+  if (app.get('env') !== 'test') {
+    app.use(logger('dev'));
+  }
+  app.use(securityHeaders({ gacode: config.gacode, production }));
 
-// view engine setup
-app.set('views', path.join(__dirname, 'views'));
-app.set('view engine', 'jade');
+  app.use('/i', express.static(imageDir, { index: false, setHeaders: setUploadHeaders }));
+  app.use('/vendor/uikit', express.static(path.join(root, 'node_modules/uikit/dist')));
+  app.use(express.static(path.join(root, 'public')));
 
-app.use(logger('dev'));
-app.use(express.json());
-app.use(express.urlencoded({ extended: false }));
-app.use(cookieParser());
-app.use(session(sessionOptions));
+  app.use(express.json());
+  app.use(express.urlencoded({ extended: false }));
+  app.use(session({
+    store: new SessionStore(path.join(dbDir, 'sessions.db')),
+    secret: config.cookiesecret,
+    resave: false,
+    saveUninitialized: false,
+    cookie: {
+      secure: production, // dev env is http
+      sameSite: 'lax',
+      maxAge: ONE_WEEK,
+    },
+  }));
+  app.use(passport.session());
+  app.use(flash);
 
-app.use(express.static(path.join(__dirname, 'public')));
+  app.use((req, res, next) => {
+    res.locals.isLoggedIn = req.isAuthenticated();
+    res.locals.GACode = config.gacode;
+    next();
+  });
 
-app.use(passport.initialize());
-app.use(passport.session());
-app.use(flash());
+  app.use('/', indexRouter());
+  app.use('/upload', uploadRouter({ config, imageDir }));
+  app.use('/login', loginRouter({ passport }));
+  app.use('/signup', signupRouter({ config, users }));
+  app.use('/gallery', galleryRouter({ imageDir }));
+  app.use('/delete', deleteRouter({ config, imageDir }));
 
-var viewdefault = require('./includes/viewdefaults.js');
-app.use(viewdefault({gacode: config.gacode}));
+  // catch 404 and forward to error handler
+  app.use((req, res, next) => next(createError(404)));
 
-app.use('/', indexRouter);
-app.use('/users', usersRouter);
-app.use('/upload', uploadRouter);
-app.use('/login', loginRouter);
-app.use('/signup', signupRouter);
-app.use('/gallery', galleryRouter);
-app.use('/delete', deleteRouter);
+  // error handler
+  app.use((err, req, res, next) => {
+    if (res.headersSent) {
+      return next(err);
+    }
 
-// catch 404 and forward to error handler
-app.use(function(req, res, next) {
-  next(createError(404));
-});
+    const status = err.status || 500;
+    const development = app.get('env') === 'development';
+    if (status >= 500) {
+      console.error(err);
+    }
 
-// error handler
-app.use(function(err, req, res, next) {
-  // set locals, only providing error in development
-  res.locals.message = err.message;
-  res.locals.error = req.app.get('env') === 'development' ? err : {};
+    // only provide error details in development
+    res.status(status).render('error', {
+      title: 'Error',
+      message: development || status < 500 ? err.message : 'Something went wrong',
+      error: development ? err : {},
+    });
+  });
 
-  // render the error page
-  res.status(err.status || 500);
-  res.render('error');
-});
-
-module.exports = app;
+  return app;
+}

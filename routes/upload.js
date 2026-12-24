@@ -1,122 +1,91 @@
-var express = require('express');
-var multer = require('multer');
-var fs = require('fs');
-var router = express.Router();
-const letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
-module.exports = function(passport, dbFunctions, config) {
-  function generateFileName() {
-      var out = "";
-      for(i = 0; i < 8; i++) {
-        out += letters.charAt(Math.random() * letters.length)
-      }
+import { rm } from 'node:fs/promises';
+import os from 'node:os';
+import { Router } from 'express';
+import multer from 'multer';
+import { hasSecretKey } from '../includes/auth.js';
+import { detectImageType, saveImage } from '../includes/images.js';
 
-      return out;
-  }
+const DEFAULT_MAX_UPLOAD_MB = 100;
 
-  var storage = multer.diskStorage({
-    destination: 'public/i',
-    filename: function (req, file, cb) {
-      var ext = file.originalname.split(".").pop();
-      var name = generateFileName() + '.' + ext;
-      while(true) {
-        if(!fs.existsSync('public/i/' + '.' + name)) {
-          break;
+export default function uploadRouter({ config, imageDir }) {
+  const router = Router();
+
+  // Files are only moved to the public image directory once they are checked.
+  const receiveFile = multer({
+    dest: os.tmpdir(),
+    limits: {
+      files: 1,
+      fileSize: Math.round((config.maxuploadmb ?? DEFAULT_MAX_UPLOAD_MB) * 1024 * 1024),
+    },
+  }).single('file');
+
+  const fail = (res, reason) => res.json({ status: false, reason });
+
+  // Runs the handler with the received file, then removes the temporary copy.
+  const withFile = (handler) => (req, res, next) => {
+    receiveFile(req, res, async (err) => {
+      try {
+        if (err instanceof multer.MulterError) {
+          fail(res, err.message);
+        } else if (err) {
+          next(err);
         } else {
-          name = generateFileName() + '.' + ext;
+          await handler(req, res);
         }
-      }
-      cb(null, name)
-    }
-  });
-
-  var fileFilter = function(req, file, cb) {
-    // ensure our files are a png, jpeg, or gif
-    switch(file.mimetype) {
-      case 'image/png':
-      case 'image/jpeg':
-      case 'image/gif':
-        cb(null, true);
-        break;
-      default:
-        cb(new Error("Only png, jpeg and gif images are allowed"));
-    }
-  }
-
-  var upload = multer({ dest: 'public/i/', storage: storage, fileFilter: fileFilter});
-
-  /* GET home page. */
-  router.get('/', function(req, res, next) {
-    res.locals.viewsettings.title = "Upload";
-    res.locals.viewsettings.posted = false;
-    res.locals.viewsettings.enabled = config.enableuploadform;
-    res.render('upload', res.locals.viewsettings);
-  });
-
-  router.post('/2', function(req, res, next) {
-    upload.single('file')(req, res, function(err) {
-
-      if(req.body.secretkey != config.secretkey) {
-        res.json({status:false, reason:'Invalid secret key'});
-        return;
-      }
-
-      if(typeof req.file == 'undefined') {
-        // no file was given
-        res.json({status:false, reason: 'No file'});
-        return;
-      }
-      if(!err) {
-        res.send(config.site + '/i/' + req.file.filename);
-        return;
-      }
-      if(err instanceof multer.MulterError) {
-        throw new Error(err.message);
-      } else {
-        // is it safe to assume this is always the bad file type error?
-        if(err.message == "Only png, jpeg and gif images are allowed") {
-          res.json({reason:'Invalid file type', status:false})
-          return;
-        } else {
-          throw new Error(err.message);
+      } catch (handlerError) {
+        next(handlerError);
+      } finally {
+        if (req.file) {
+          await rm(req.file.path, { force: true }).catch(console.error);
         }
       }
     });
+  };
 
-  });
-  router.post('/', function(req, res, next) {
-    if(!config.enableuploadform) {
-      res.json({status:false, reason:"The upload form is disabled."});
-      return;
+  // Publishes the received file. Returns its URL, or null after sending an error.
+  async function publish(req, res) {
+    if (!req.file) {
+      fail(res, 'No file');
+      return null;
     }
-
-    if(!req.isAuthenticated()) {
-      res.json({status:false, reason:"Please login first or use a secret key"});
-      return;
+    const ext = await detectImageType(req.file.path);
+    if (!ext) {
+      fail(res, 'Invalid file type');
+      return null;
     }
-    upload.single('file')(req, res, function(err) {
-      if(typeof req.file == 'undefined') {
-        // no file was given
-        res.json({status:false, reason: 'No file'});
-        return;
-      }
-      if(!err) {
-        res.json({reason:'', status:true, link:config.site + '/i/' + req.file.filename});
-        return;
-      }
-      if(err instanceof multer.MulterError) {
-        throw new Error(err.message);
-      } else {
-        // is it safe to assume this is always the bad file type error?
-        if(err.message == "Only png, jpeg and gif images are allowed") {
-          res.json({reason:'Invalid file type', status:false})
-          return;
-        } else {
-          throw new Error(err.message);
-        }
-      }
-    });
+    return `${config.site}/i/${await saveImage(req.file.path, ext, imageDir)}`;
+  }
 
+  router.get('/', (req, res) => {
+    res.render('upload', { title: 'Upload', enabled: config.enableuploadform });
   });
+
+  // For scripts and screenshot tools. Responds with only the link.
+  router.post('/2', withFile(async (req, res) => {
+    // The key is part of the form, so it is only known once the form is read.
+    if (!hasSecretKey(req, config)) {
+      return fail(res, 'Invalid secret key');
+    }
+    const link = await publish(req, res);
+    if (link) {
+      res.send(link);
+    }
+  }));
+
+  router.post('/', (req, res, next) => {
+    if (!config.enableuploadform) {
+      return fail(res, 'The upload form is disabled.');
+    }
+    if (!req.isAuthenticated()) {
+      return fail(res, 'Please login first or use a secret key');
+    }
+    next();
+  }, withFile(async (req, res) => {
+    const link = await publish(req, res);
+    if (link) {
+      res.json({ reason: '', status: true, link });
+    }
+  }));
 
   return router;
 }

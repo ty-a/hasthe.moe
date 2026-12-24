@@ -1,52 +1,37 @@
-module.exports = function(passport, dbFunctions, config) {
-  var express = require('express');
-  var router = express.Router();
+import { Router } from 'express';
+import { requireLogin } from '../includes/auth.js';
 
-  /* GET home page. */
-  router.get('/', function(req, res, next) {
-    if(config.requireLoginToCreateAccounts) {
-      if(!req.isAuthenticated()) {
-        req.flash('error', "You must be signed in to create user accounts");
-        res.redirect("/login");
-        return;
-      }
-    }
-    res.locals.viewsettings.title = "Sign up";
-    res.render('signup', res.locals.viewsettings);
+export default function signupRouter({ config, users }) {
+  const router = Router();
+
+  if (config.requireLoginToCreateAccounts) {
+    router.use(requireLogin('You must be signed in to create user accounts'));
+  }
+
+  router.get('/', (req, res) => {
+    res.render('signup', {
+      title: 'Sign up',
+      errors: req.flash('error'),
+      successes: req.flash('success'),
+    });
   });
 
-  router.post('/', function(req, res, next) {
-    if(config.requireLoginToCreateAccounts) {
-      if(!req.isAuthenticated()) {
-        req.flash('error', "You must be signed in to create user accounts");
-        res.redirect("/login");
-        return;
-      }
+  router.post('/', async (req, res) => {
+    const { username, password, password2 } = req.body ?? {};
+
+    if (typeof username !== 'string' || username === '') {
+      req.flash('error', 'No username provided');
+    } else if (typeof password !== 'string' || password === '') {
+      req.flash('error', 'No password provided');
+    } else if (password !== password2) {
+      req.flash('error', 'Passwords do not match');
+    } else if (await users.create(username, password)) {
+      req.flash('success', 'Account created successfully! Please login.');
+    } else {
+      req.flash('error', 'User account already exists');
     }
 
-    if(typeof req.body.username == "undefined") {
-      req.flash('error', "No username provided");
-      res.redirect('/signup');
-      return;
-    }
-
-    if(req.body.password != req.body.password2) {
-      req.flash('error', "Passwords do not match");
-      res.redirect("/signup");
-      return;
-    }
-
-    var resp = dbFunctions.createUser(req, req.body.username, req.body.password, function(success, message) {
-      if(success) {
-        req.flash('success', "Account created successfully! Please login.");
-      } else {
-        req.flash('error', message);
-      }
-
-      res.redirect('/signup');
-    });
-
-
+    res.redirect('/signup');
   });
 
   return router;

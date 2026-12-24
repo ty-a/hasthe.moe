@@ -1,29 +1,32 @@
-var fs = require('fs');
+import { unlink } from 'node:fs/promises';
+import path from 'node:path';
+import { Router } from 'express';
+import { hasSecretKey } from '../includes/auth.js';
+import { isImageName } from '../includes/images.js';
 
-module.exports = function(passport, dbFunctions, config) {
-  var express = require('express');
-  var router = express.Router();
+export default function deleteRouter({ config, imageDir }) {
+  const router = Router();
 
-  router.post('/file/:file', function(req, res, next) {
-    if(req.body.secretkey != config.secretkey && !req.isAuthenticated()) {
-      res.json({"status": false, "reason": "Not logged in"});
-      return;
+  router.post('/file/:file', async (req, res) => {
+    if (!req.isAuthenticated() && !hasSecretKey(req, config)) {
+      return res.json({ status: false, reason: 'Not logged in' });
     }
 
-    fs.unlink("public/i/" + req.params.file, function(err) {
-      if(err) {
-        if(process.env.ENV == 'dev') {
-          res.json({"status": false, "reason": err.toString()});
-        } else {
-          res.json({"status": false, "reason": "File doesn't exist"});
-        }
-      } else {
-        res.json({"status": true, "reason":""});
+    const { file } = req.params;
+    if (!isImageName(file)) {
+      return res.json({ status: false, reason: "File doesn't exist" });
+    }
+
+    try {
+      await unlink(path.join(imageDir, file));
+    } catch (err) {
+      if (err.code !== 'ENOENT') {
+        console.error(err);
       }
-    });
-
-
-
+      const reason = err.code === 'ENOENT' ? "File doesn't exist" : 'Unable to delete file';
+      return res.json({ status: false, reason });
+    }
+    res.json({ status: true, reason: '' });
   });
 
   return router;
