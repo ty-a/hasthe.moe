@@ -1,11 +1,10 @@
-module.exports = function(passport, dbFunctions, config) {
-  var express = require('express');
-  var router = express.Router();
+import { Router } from 'express';
 
-  /* GET home page. */
-  router.get('/', function(req, res, next) {
-    res.locals.viewsettings.title="Home"
-    res.render('index', res.locals.viewsettings);
+export default function indexRouter() {
+  const router = Router();
+
+  router.get('/', (req, res) => {
+    res.render('index', { title: 'Home' });
   });
 
   return router;

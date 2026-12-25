@@ -1,32 +1,21 @@
-var fs = require('fs');
+import { readdir } from 'node:fs/promises';
+import { Router } from 'express';
+import { requireLogin } from '../includes/auth.js';
+import { isImageName } from '../includes/images.js';
 
-module.exports = function(passport, dbFunctions, config) {
-  var express = require('express');
-  var router = express.Router();
+export default function galleryRouter({ imageDir }) {
+  const router = Router();
 
-  /* GET home page. */
-  router.get('/', function(req, res, next) {
-    if(!req.isAuthenticated()) {
-      req.flash('error', 'Please login to view the gallery');
-      res.redirect("/login");
-      return;
+  router.get('/', requireLogin('Please login to view the gallery'), async (req, res) => {
+    let files = [];
+    const errors = [];
+    try {
+      files = (await readdir(imageDir)).filter(isImageName);
+    } catch (err) {
+      console.error(err);
+      errors.push('Unable to load gallery :(');
     }
-
-    res.locals.viewsettings.title = "Gallery";
-
-    fs.readdir('./public/i/', function(err, files) {
-      if(err) {
-        req.flash('error', 'Unable to load gallery :(');
-        res.render('gallery', res.locals.viewsettings);
-        return;
-      }
-      res.locals.viewsettings.files = files;
-      res.render('gallery', res.locals.viewsettings);
-      //res.render('gallery', {title:'Gallery', isLoggedIn:req.isAuthenticated(), files:files});
-      return;
-    });
-
-
+    res.render('gallery', { title: 'Gallery', files, errors });
   });
 
   return router;

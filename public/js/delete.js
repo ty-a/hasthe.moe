@@ -1,27 +1,25 @@
-function deleteFile(file) {
-  var request = new XMLHttpRequest();
-  request.open("POST", '/delete/file/' + file, true);
-  request.send();
+function notify(message, status) {
+  UIkit.notification({ message, status, pos: 'top-center' });
+}
 
-  request.onreadystatechange = function() {
-    if(this.readyState === XMLHttpRequest.DONE && this.status === 200) {
-      var obj = JSON.parse(request.responseText);
-      if(obj.status) {
-        // success
-        UIkit.notification({
-          message: file + " deleted successfully",
-          status: "success",
-          position: "top-center"
-        });
-      } else {
-        UIkit.notification({
-          message: "Error: " + obj.reason,
-          status:"danger",
-          position: "top-center"
-        })
-      }
-
-
+async function deleteFile(file) {
+  try {
+    const response = await fetch(`/delete/file/${encodeURIComponent(file)}`, { method: 'POST' });
+    const result = await response.json();
+    if (result.status) {
+      notify('File deleted successfully', 'success');
+    } else {
+      notify(`Error: ${result.reason}`, 'danger');
     }
+  } catch (err) {
+    console.error(err);
+    notify('Error: unable to delete file', 'danger');
   }
 }
+
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-delete-file]');
+  if (button) {
+    deleteFile(button.dataset.deleteFile);
+  }
+});
